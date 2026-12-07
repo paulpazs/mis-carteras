@@ -45,7 +45,9 @@ const ICONS = {
   edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   bell: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21h4',
-  calendar: 'M4 6.5h16v13H4zM4 10.5h16M8 4v4M16 4v4'
+  calendar: 'M4 6.5h16v13H4zM4 10.5h16M8 4v4M16 4v4',
+  camera: 'M4 8h3l1.5-2h7L17 8h3v11H4zM12 16.5a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4',
+  image: 'M4 5h16v14H4zM4 16l4.5-4.5 3.5 3.5 2.5-2.5L20 17M15.5 9.5h.01'
 };
 const ic = (n, c = '') => `<svg class="i ${c}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n] || ICONS.dots}"/></svg>`;
 
@@ -83,7 +85,7 @@ const catIcon = id => (CATMAP[id] && CATMAP[id].icon) || 'dots';
 const S = {
   tab: 'home', month: today().slice(0, 7), allTime: false, monthSet: false,
   accounts: [], txs: [], budgets: {}, fixed: [], settings: { remind: 3, notify: false }, bsub: 'fx',
-  mode: 'ready', err: null, fAcc: 'all', fType: 'all', q: '', lastAcc: ''
+  mode: 'ready', err: null, fAcc: 'all', fType: 'all', fCat: 'all', q: '', lastAcc: ''
 };
 let deferredInstall = null, HIST = false;
 
@@ -124,7 +126,7 @@ function normTx(x, id) {
   return { id: id || x.id, type: ['gasto', 'ingreso', 'transferencia', 'ajuste'].includes(x.type) ? x.type : 'gasto',
     amount: Number(x.amount) || 0, description: String(x.description || ''), category: x.category || 'otros',
     account: x.account || '', to: x.to || '', date: /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') ? x.date : today(),
-    order: Number(x.order) || 0, approx: !!x.approx, fixedId: x.fixedId ? String(x.fixedId) : '', fixedMonth: /^\d{4}-\d{2}$/.test(x.fixedMonth || '') ? x.fixedMonth : '' };
+    order: Number(x.order) || 0, approx: !!x.approx, fixedId: x.fixedId ? String(x.fixedId) : '', fixedMonth: /^\d{4}-\d{2}$/.test(x.fixedMonth || '') ? x.fixedMonth : '', photo: !!x.photo };
 }
 function normAcc(a) {
   return { id: String(a.id), name: String(a.name || 'Cartera'), kind: String(a.kind || ''), color: /^k([1-9]|1[0-2])$/.test(a.color) ? a.color : 'k1',
@@ -138,10 +140,12 @@ function parseData(d) {
   const txs = d.transactions.filter(t => t && t.id && Number.isFinite(Number(t.amount))).map(t => normTx(t));
   const budgets = {};
   Object.entries(d.budgets || {}).forEach(([k, v]) => { const l = Number(v && v.limit) || 0; if (l > 0) budgets[k] = { limit: l }; });
+  const photos = {};
+  if (d.photos && typeof d.photos === 'object') Object.entries(d.photos).forEach(([k, v]) => { if (typeof v === 'string' && v.startsWith('data:image/')) photos[k] = v; });
   const fixed = (Array.isArray(d.fixed) ? d.fixed : []).filter(f => f && f.id).map(normFx);
   const st = d.settings || {};
   const settings = { remind: Number.isFinite(st.remind) ? Math.min(30, Math.max(0, st.remind)) : 3, notify: !!st.notify };
-  return { accounts, txs, budgets, fixed, settings, orphans: txs.filter(t => !ids.has(t.account)).length };
+  return { accounts, txs, budgets, fixed, settings, photos, orphans: txs.filter(t => !ids.has(t.account)).length };
 }
 function setData(p) {
   S.accounts = p.accounts; S.txs = p.txs; S.budgets = p.budgets; S.fixed = p.fixed; S.settings = p.settings; sortAccs(); sortTxs();
@@ -168,7 +172,7 @@ const DB = {
     const o = normTx(d, id), i = S.txs.findIndex(t => t.id === id);
     if (i >= 0) S.txs[i] = o; else S.txs.push(o); sortTxs();
   },
-  delTx(id) { S.txs = S.txs.filter(t => t.id !== id); },
+  delTx(id) { S.txs = S.txs.filter(t => t.id !== id); photoDel(id); },
   setBud(cat, d) { S.budgets[cat] = { limit: Number(d.limit) || 0 }; },
   delBud(cat) { delete S.budgets[cat]; },
   setFx(id, d) { const o = normFx({ ...d, id }), i = S.fixed.findIndex(f => f.id === id); if (i >= 0) S.fixed[i] = o; else S.fixed.push(o); },
@@ -197,7 +201,7 @@ function txRow(t) {
   const i = txInfo(t);
   return `<button class="tx" data-act="editTx" data-id="${esc(t.id)}">
     <span class="ico" style="--k:var(--${i.k})">${ic(i.icon)}</span>
-    <span class="tx-main"><b>${esc(t.description || catName(t.category))}</b><small>${esc(i.sub)}${t.approx ? ' · fecha aprox.' : ''}</small></span>
+    <span class="tx-main"><b>${esc(t.description || catName(t.category))}</b><small>${esc(i.sub)}${t.approx ? ' · fecha aprox.' : ''}${t.photo ? ' · ' + ic('image', 'mini') : ''}</small></span>
     <span class="amt ${i.cls}">${i.amt}</span></button>`;
 }
 function monthSel(disabled, label) {
@@ -252,7 +256,8 @@ function donut(list) {
   });
   const legend = top.map(x => {
     const col = x.id === '_rest' ? 'k8' : catColor(x.id);
-    return `<div class="lg"><i style="--k:var(--${col})"></i><span>${x.id === '_rest' ? 'Otras categorías' : esc(catName(x.id))}</span><b>${fmt(x.v)} · ${Math.round(x.v / total * 100)}%</b></div>`;
+    const inner = `<i style="--k:var(--${col})"></i><span>${x.id === '_rest' ? 'Otras categorías' : esc(catName(x.id))}</span><b>${fmt(x.v)} · ${Math.round(x.v / total * 100)}%</b>`;
+    return x.id === '_rest' ? `<div class="lg">${inner}</div>` : `<button class="lg" data-act="goCat" data-id="${x.id}" aria-label="Ver gastos de ${esc(catName(x.id))}">${inner}</button>`;
   }).join('');
   return `<div class="donut-wrap"><svg class="donut" viewBox="0 0 120 120" role="img" aria-label="Gastos por categoría">${segs}
     <text x="60" y="56" font-size="9.5" style="fill:var(--muted)">Gastos</text><text x="60" y="71" font-size="12.5" font-weight="700">${esc(fmt(total))}</text></svg>
@@ -269,7 +274,7 @@ function viewHome() {
   const payBox = payAlertHTML();
   const remind = backupDue() ? `<section class="card banner"><p class="note"><b>Haz un respaldo.</b> Tus datos viven solo en este teléfono y llevas más de 2 semanas sin respaldarlos.</p><div class="actions"><button class="btn primary grow" data-act="goAcc">Ir a respaldo</button></div></section>` : '';
   return payBox + remind + `<section class="card"><div class="sec-h"><h2>Mis carteras</h2><button class="link" data-act="goAcc">Administrar</button></div><div class="accs">${accs}</div></section>
-    <section class="card"><div class="sec-h"><h2>Gastos por categoría</h2></div>${donut(monthTxs())}</section>
+    <section class="card"><div class="sec-h"><h2>Gastos por categoría</h2></div>${donut(monthTxs())}<p class="hint" style="margin-top:8px">Toca una categoría para ver sus gastos.</p></section>
     <section><div class="sec-h"><h2>Últimos movimientos</h2><button class="link" data-act="goTx">Ver todos</button></div>
       ${last ? `<div class="list">${last}</div>` : `<div class="card"><p class="empty">Aún no hay movimientos. Toca el botón naranja para agregar el primero.</p></div>`}</section>`;
 }
@@ -280,6 +285,7 @@ function filteredTxs() {
     if (!S.allTime && ymOf(t.date) !== S.month) return false;
     if (S.fType !== 'all' && t.type !== S.fType) return false;
     if (S.fAcc !== 'all' && t.account !== S.fAcc && t.to !== S.fAcc) return false;
+    if (S.fCat !== 'all' && t.category !== S.fCat) return false;
     if (q && !((t.description || '') + ' ' + catName(t.category)).toLowerCase().includes(q)) return false;
     return true;
   });
@@ -307,9 +313,11 @@ function viewTx() {
     .map(([id, n]) => `<button class="chip ${S.fAcc === id ? 'on' : ''}" data-act="fAcc" data-v="${esc(id)}" aria-pressed="${S.fAcc === id}">${esc(n)}</button>`).join('');
   const types = [['all', 'Todo'], ['ingreso', 'Ingresos'], ['gasto', 'Gastos'], ['transferencia', 'Traspasos']]
     .map(([v, n]) => `<button class="${S.fType === v ? 'on' : ''}" data-act="fType" data-v="${v}" aria-pressed="${S.fType === v}">${n}</button>`).join('');
+  const og = (label, arr) => `<optgroup label="${label}">${arr.map(c => `<option value="${c.id}" ${S.fCat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`;
+  const catSel = `<select id="catSel" class="inp sm" aria-label="Categoría"><option value="all">Todas las categorías</option>${og('Gastos', CAT_OUT)}${og('Ingresos', CAT_IN)}${og('Otros', CAT_X)}</select>`;
   const r = txListHTML();
   return `<div class="filters"><label class="search">${ic('search')}<input id="qInput" type="search" placeholder="Buscar movimiento" value="${esc(S.q)}" autocomplete="off"></label>
-    <div class="chips" role="group" aria-label="Cartera">${chips}</div><div class="seg">${types}</div></div>
+    <div class="chips" role="group" aria-label="Cartera">${chips}</div><div class="seg">${types}</div>${catSel}</div>
     <div class="summary" id="txSum">${r.sum}</div><div id="txList">${r.body}</div>`;
 }
 
@@ -358,14 +366,15 @@ function viewAccounts() {
   }).join('');
   const bk = lastBackup();
   const when = bk ? 'Último respaldo: ' + new Date(bk).toLocaleDateString('es-CL', { day: 'numeric', month: 'long', year: 'numeric' }) + '.' : 'Aún no has hecho ningún respaldo.';
-  const canShare = !!(navigator.canShare && navigator.share);
+  const canShare = !!(navigator.canShare && navigator.share), nPh = S.txs.filter(t => t.photo).length;
   const inst = deferredInstall && !isStandalone() ? `<section class="card banner"><p class="note"><b>Instala la app.</b> Así se abre a pantalla completa desde tu pantalla de inicio.</p><div class="actions"><button class="btn primary grow" data-act="installApp">Instalar en el teléfono</button></div></section>` : '';
   return cards + `<div class="actions"><button class="btn grow" data-act="newAcc">Nueva cartera</button></div>${inst}
     <section class="card"><div class="sec-h"><h2>Respaldo de datos</h2></div>
     <p class="note">Tus datos se guardan solo en este teléfono. Si borras los datos del navegador o cambias de teléfono, se pierden: guarda un respaldo de vez en cuando. ${esc(when)}</p>
     <div class="actions" style="margin-top:12px"><button class="btn grow" data-act="exportBackup">${ic('download')} Guardar respaldo</button>${canShare ? `<button class="btn grow" data-act="shareBackup">Compartir respaldo</button>` : ''}</div>
+    ${nPh ? `<div class="actions" style="margin-top:10px"><button class="btn grow" data-act="exportBackupPhotos">${ic('image')} Respaldo con fotos (${nPh})</button></div>` : ''}
     <div class="actions" style="margin-top:10px"><button class="btn grow" data-act="importBackup">Restaurar respaldo</button><button class="btn grow" data-act="exportCsv">Exportar CSV</button></div>
-    <p class="hint" style="margin-top:10px">El respaldo se guarda en Descargas. Compártelo a Drive o WhatsApp para tenerlo a salvo fuera del teléfono.</p></section>`;
+    <p class="hint" style="margin-top:10px">El respaldo se guarda en Descargas. Compártelo a Drive o WhatsApp para tenerlo a salvo fuera del teléfono.${nPh ? ' El respaldo normal no incluye las fotos de boletas: usa “Respaldo con fotos” para guardarlas (el archivo pesa más).' : ''}</p></section>`;
 }
 
 function renderView() {
@@ -393,6 +402,7 @@ function openShell(title, body) {
   if (!HIST) { try { history.pushState({ sheet: 1 }, ''); HIST = true; } catch (e) {} }
 }
 function closeSheet(fromPop) {
+  closeViewer(); dropPhotoUrl(SH);
   $('#sheetRoot').innerHTML = ''; document.body.classList.remove('no-scroll');
   SH = ADJ = ACC = BUD = RST = FX = PAY = null;
   if (HIST) { HIST = false; if (fromPop !== true) { try { history.back(); } catch (e) {} } }
@@ -406,9 +416,10 @@ function openTx(id) {
   if (id && !t) return;
   if (!S.accounts.length) { toast('Crea una cartera primero.'); return; }
   SH = t
-    ? { mode: 'edit', id: t.id, type: t.type, amount: Math.abs(t.amount), sign: t.amount < 0 ? -1 : 1, desc: t.description, cat: t.category, acc: t.account, to: t.to, date: t.date, origDate: t.date, order: t.order, approx: t.approx, fixedId: t.fixedId, fixedMonth: t.fixedMonth, tab: 'manual' }
-    : { mode: 'new', type: 'gasto', amount: 0, sign: 1, desc: '', cat: '', acc: acct(S.lastAcc) ? S.lastAcc : S.accounts[0].id, to: '', date: today(), tab: 'manual' };
+    ? { mode: 'edit', id: t.id, type: t.type, amount: Math.abs(t.amount), sign: t.amount < 0 ? -1 : 1, desc: t.description, cat: t.category, acc: t.account, to: t.to, date: t.date, origDate: t.date, order: t.order, approx: t.approx, fixedId: t.fixedId, fixedMonth: t.fixedMonth, hadPhoto: !!t.photo, ph: t.photo ? { loading: true } : null, tab: 'manual' }
+    : { mode: 'new', type: 'gasto', amount: 0, sign: 1, desc: '', cat: '', acc: acct(S.lastAcc) ? S.lastAcc : S.accounts[0].id, to: '', date: today(), hadPhoto: false, ph: null, tab: 'manual' };
   renderTxSheet();
+  if (SH.mode === 'edit' && SH.ph) loadPhoto(SH);
   if (SH.mode === 'new') setTimeout(() => { const a = $('#fAmount'); if (a) a.focus(); }, 60);
 }
 function captureTx() {
@@ -444,13 +455,15 @@ function manualHTML() {
   h += `<label class="field"><span>${tr ? 'Desde' : 'Cartera'}</span><select id="fAcc" class="inp">${accOptions(s.acc)}</select></label>`;
   if (tr) h += `<label class="field"><span>Hacia</span><select id="fTo" class="inp">${accOptions(s.to)}</select></label>`;
   h += `<label class="field"><span>Fecha</span><input id="fDate" type="date" class="inp" value="${esc(s.date)}"></label>`;
+  if (s.type === 'gasto') h += photoFieldHTML();
   if (s.approx) h += `<p class="note">La fecha de este movimiento es aproximada. Corrígela si la conoces.</p>`;
   h += `<div class="actions">${edit ? `<button class="btn danger" data-act="delTx">Eliminar</button>` : ''}<button class="btn primary grow" data-act="saveTx">Guardar</button></div>`;
   return h;
 }
-function saveTx() {
+async function saveTx() {
   captureTx();
   const s = SH;
+  if (s.saving) return;
   if (!(s.amount > 0)) return toast('Ingresa un monto mayor a 0.');
   if (!s.acc) return toast('Elige una cartera.');
   if (s.type === 'transferencia' && (!s.to || s.to === s.acc)) return toast('Elige una cartera de destino distinta.');
@@ -462,6 +475,17 @@ function saveTx() {
   if (s.type === 'transferencia') doc.to = s.to;
   if (s.approx && s.date === s.origDate) doc.approx = true;
   if (s.fixedId) { doc.fixedId = s.fixedId; doc.fixedMonth = s.fixedMonth; }
+  const keep = s.type === 'gasto' && s.ph;
+  if (keep) {
+    if (s.ph.isNew) {
+      s.saving = true;
+      try { await photoPut(id, s.ph.blob); } catch (e) { s.saving = false; return toast('No se pudo guardar la foto en el teléfono.'); }
+      s.saving = false;
+      if (SH !== s) return;
+    }
+    doc.photo = true;
+  }
+  if (s.hadPhoto && !keep) photoDel(id);
   S.lastAcc = s.acc;
   if (write(() => DB.setTx(id, doc), 'Guardado')) closeSheet();
 }
@@ -522,6 +546,7 @@ function openBudget(cat) {
   const opts = CAT_OUT.map(c => `<option value="${c.id}" ${c.id === BUD.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   openShell(cur ? 'Editar presupuesto' : 'Presupuesto mensual', `<label class="field"><span>Categoría</span><select id="bCat" class="inp" ${cur ? 'disabled' : ''}>${opts}</select></label>
     ${moneyField('bLimit', cur ? cur.limit : 0, 'Límite mensual')}
+    ${cur ? `<button class="btn" data-act="goCat" data-id="${cat}">Ver gastos de esta categoría</button>` : ''}
     <div class="actions">${cur ? `<button class="btn danger" data-act="delBud">Quitar</button>` : ''}<button class="btn primary grow" data-act="saveBud">Guardar</button></div>`);
 }
 function saveBud() {
@@ -542,29 +567,54 @@ function exportCsv() {
   S.txs.slice().reverse().forEach(t => rows.push([t.date, t.type, t.amount, catName(t.category), t.description, acctName(t.account), t.to ? acctName(t.to) : ''].map(q).join(';')));
   saveFile('movimientos-mis-carteras.csv', '﻿' + rows.join('\n'), 'text/csv'); toast('CSV guardado en Descargas');
 }
-const backupName = () => 'respaldo-mis-carteras-' + today() + '.json';
-const backupText = () => JSON.stringify({ ...snapshot(), exportedAt: new Date().toISOString() }, null, 1);
-function exportBackup() {
-  saveFile(backupName(), backupText(), 'application/json'); lsSet(KEY_BK, String(Date.now()));
-  toast('Respaldo guardado en Descargas'); render();
+const backupName = withPhotos => 'respaldo-mis-carteras-' + today() + (withPhotos ? '-con-fotos' : '') + '.json';
+const blobToDataURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
+function dataURLToBlob(u) {
+  const i = u.indexOf(','), mime = (u.slice(0, i).match(/data:([^;,]+)/) || [])[1] || 'image/jpeg', bin = atob(u.slice(i + 1)), a = new Uint8Array(bin.length);
+  for (let k = 0; k < bin.length; k++) a[k] = bin.charCodeAt(k);
+  return new Blob([a], { type: mime });
+}
+async function backupObject(withPhotos) {
+  const o = { ...snapshot(), exportedAt: new Date().toISOString() };
+  if (withPhotos) {
+    const all = await photoAll(), ids = new Set(S.txs.filter(t => t.photo).map(t => t.id)), photos = {};
+    for (const [id, b] of Object.entries(all)) if (ids.has(id)) photos[id] = await blobToDataURL(b);
+    o.photos = photos;
+  }
+  return o;
+}
+async function exportBackup(withPhotos) {
+  try {
+    const text = JSON.stringify(await backupObject(withPhotos), null, withPhotos ? 0 : 1);
+    saveFile(backupName(withPhotos), text, 'application/json'); lsSet(KEY_BK, String(Date.now()));
+    toast('Respaldo guardado en Descargas'); render();
+  } catch (e) { toast('No se pudo crear el respaldo.'); }
 }
 async function shareBackup() {
   try {
-    const f = new File([backupText()], backupName(), { type: 'application/json' });
-    if (!navigator.canShare || !navigator.canShare({ files: [f] })) return exportBackup();
+    const f = new File([JSON.stringify(await backupObject(false), null, 1)], backupName(false), { type: 'application/json' });
+    if (!navigator.canShare || !navigator.canShare({ files: [f] })) return exportBackup(false);
     await navigator.share({ files: [f], title: 'Respaldo Mis Carteras' });
     lsSet(KEY_BK, String(Date.now())); render();
   } catch (e) { if (!e || e.name !== 'AbortError') toast('No se pudo compartir. Usa “Guardar respaldo”.'); }
 }
 function openRestore(p, fileName) {
   RST = p;
-  openShell('Restaurar respaldo', `<p class="note">Archivo: <b>${esc(fileName)}</b><br>Contiene ${p.accounts.length} cartera${p.accounts.length === 1 ? '' : 's'} y ${p.txs.length} movimiento${p.txs.length === 1 ? '' : 's'}.</p>
-    <p class="note"><b>Esto reemplaza todo lo que hay ahora en la app.</b> Si quieres conservarlo, guarda antes un respaldo.</p>
+  const nPh = Object.keys(p.photos || {}).length;
+  openShell('Restaurar respaldo', `<p class="note">Archivo: <b>${esc(fileName)}</b><br>Contiene ${p.accounts.length} cartera${p.accounts.length === 1 ? '' : 's'}, ${p.txs.length} movimiento${p.txs.length === 1 ? '' : 's'} y ${nPh ? nPh + ' foto' + (nPh === 1 ? '' : 's') + ' de boletas' : 'ninguna foto de boletas'}.</p>
+    <p class="note"><b>Esto reemplaza todo lo que hay ahora en la app</b>${nPh ? '' : ', incluidas las fotos de boletas guardadas'}. Si quieres conservarlo, guarda antes un respaldo.</p>
     <div class="actions"><button class="btn grow" data-act="closeSheet">Cancelar</button><button class="btn primary grow" data-act="doRestore">Restaurar</button></div>`);
 }
-function doRestore() {
-  const p = RST; if (!p) return;
-  setData(p); S.mode = 'ready'; S.fAcc = 'all'; S.fType = 'all'; S.q = '';
+async function doRestore() {
+  const p = RST; if (!p || p.busy) return;
+  p.busy = true;
+  const ok = new Set();
+  try {
+    await photoClear();
+    for (const [id, url] of Object.entries(p.photos || {})) { await photoPut(id, dataURLToBlob(url)); ok.add(id); }
+  } catch (e) { toast('Algunas fotos no se pudieron restaurar.'); }
+  p.txs.forEach(t => { t.photo = ok.has(t.id); });
+  setData(p); S.mode = 'ready'; S.fAcc = 'all'; S.fType = 'all'; S.fCat = 'all'; S.q = '';
   if (!persist()) toast('No se pudo guardar en el teléfono.'); else toast('Respaldo restaurado');
   closeSheet(); render();
 }
@@ -590,9 +640,10 @@ const ACTIONS = {
   prevMonth: () => { S.month = shiftMonth(S.month, -1); render(); },
   nextMonth: () => { S.month = shiftMonth(S.month, 1); render(); },
   toggleAll: () => { S.allTime = !S.allTime; render(); },
-  pickAcc: el => { S.fAcc = el.dataset.id; S.allTime = true; S.fType = 'all'; S.q = ''; goTab('tx'); },
+  pickAcc: el => { S.fAcc = el.dataset.id; S.fCat = 'all'; S.allTime = true; S.fType = 'all'; S.q = ''; goTab('tx'); },
   goAcc: () => goTab('acc'),
-  goTx: () => { S.fAcc = 'all'; S.fType = 'all'; S.q = ''; goTab('tx'); },
+  goCat: el => { if ($('#sheetRoot').firstChild) closeSheet(); S.fCat = el.dataset.id; S.fAcc = 'all'; S.fType = 'all'; S.q = ''; S.allTime = false; goTab('tx'); },
+  goTx: () => { S.fAcc = 'all'; S.fType = 'all'; S.fCat = 'all'; S.q = ''; goTab('tx'); },
   fAcc: el => { S.fAcc = el.dataset.v; render(); },
   fType: el => { S.fType = el.dataset.v; render(); },
   newAcc: () => openAccount(),
@@ -612,7 +663,13 @@ const ACTIONS = {
   notifOn: () => notifOn(),
   notifOff: () => { S.settings.notify = false; persist(); render(); toast('Notificaciones desactivadas'); },
   exportCsv: () => exportCsv(),
-  exportBackup: () => exportBackup(),
+  exportBackup: () => exportBackup(false),
+  exportBackupPhotos: () => exportBackup(true),
+  pickPhoto: el => pickPhoto(el.dataset.v),
+  rmPhoto: () => { if (!SH) return; captureTx(); dropPhotoUrl(SH); SH.ph = null; renderTxSheet(); },
+  viewPhoto: () => { if (SH && SH.ph && SH.ph.url) openViewer(SH.ph.url); },
+  closeViewer: () => closeViewer(),
+  zoomPhoto: el => el.classList.toggle('zoom'),
   shareBackup: () => shareBackup(),
   importBackup: () => { const f = $('#impFile'); if (f) { f.value = ''; f.click(); } },
   doRestore: () => doRestore(),
@@ -659,10 +716,12 @@ document.addEventListener('input', e => {
   } else if (t.id === 'qInput') { S.q = t.value; refreshTxList(); }
 });
 document.addEventListener('change', e => {
+  if (e.target && (e.target.id === 'photoCam' || e.target.id === 'photoGal')) { onPhotoFile(e.target.files && e.target.files[0]); return; }
+  if (e.target && e.target.id === 'catSel') { S.fCat = e.target.value; render(); return; }
   if (e.target && e.target.id === 'remindSel') { S.settings.remind = Number(e.target.value) || 0; persist(); render(); return; }
   if (e.target && e.target.id === 'impFile') onPickBackup(e.target.files && e.target.files[0]);
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#sheetRoot').firstChild) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if ($('#viewer') && !$('#viewer').hidden) closeViewer(); else if ($('#sheetRoot').firstChild) closeSheet(); });
 
 
 // ---------- Pagos fijos y recordatorios ----------
@@ -802,6 +861,79 @@ async function checkNotify(force) {
     lsSet('miscarteras.lastNotify', today());
   } catch (e) {}
 }
+
+// ---------- Fotos de boletas y facturas (quedan en este teléfono, en IndexedDB) ----------
+const PDB = { db: null };
+function photoDB() {
+  if (PDB.db) return Promise.resolve(PDB.db);
+  return new Promise((res, rej) => {
+    let rq; try { rq = indexedDB.open('miscarteras-fotos', 1); } catch (e) { return rej(e); }
+    rq.onupgradeneeded = () => rq.result.createObjectStore('fotos');
+    rq.onsuccess = () => { PDB.db = rq.result; res(PDB.db); };
+    rq.onerror = () => rej(rq.error);
+  });
+}
+const idbReq = (mode, fn) => photoDB().then(db => new Promise((res, rej) => {
+  const tx = db.transaction('fotos', mode), r = fn(tx.objectStore('fotos'));
+  tx.oncomplete = () => res(r && r.result); tx.onerror = tx.onabort = () => rej(tx.error);
+}));
+const photoPut = (id, blob) => idbReq('readwrite', st => st.put(blob, id));
+const photoGet = id => idbReq('readonly', st => st.get(id));
+const photoDel = id => idbReq('readwrite', st => st.delete(id)).catch(() => {});
+const photoClear = () => idbReq('readwrite', st => st.clear());
+const photoAll = () => photoDB().then(db => new Promise((res, rej) => {
+  const out = {}, rq = db.transaction('fotos', 'readonly').objectStore('fotos').openCursor();
+  rq.onsuccess = () => { const c = rq.result; if (c) { out[c.key] = c.value; c.continue(); } else res(out); };
+  rq.onerror = () => rej(rq.error);
+}));
+const dropPhotoUrl = s => { if (s && s.ph && s.ph.url) { try { URL.revokeObjectURL(s.ph.url); } catch (e) {} } };
+
+// Reduce la foto (máx. 1600 px, JPEG) para que ocupe poco y siga siendo legible.
+async function compressImage(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch (e) {
+    const u = URL.createObjectURL(file);
+    try { bmp = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = u; }); }
+    finally { URL.revokeObjectURL(u); }
+  }
+  const w0 = bmp.width || bmp.naturalWidth, h0 = bmp.height || bmp.naturalHeight, k = Math.min(1, 1600 / Math.max(w0, h0));
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+  if (bmp.close) bmp.close();
+  return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('toBlob')), 'image/jpeg', 0.75));
+}
+function photoFieldHTML() {
+  const p = SH.ph; let body;
+  if (p && p.loading) body = `<p class="hint">Cargando foto…</p>`;
+  else if (p) body = `<div class="ph"><button type="button" class="ph-img" data-act="viewPhoto" aria-label="Ver foto en grande"><img src="${p.url}" alt="Foto de la boleta"></button>
+    <div class="ph-btns"><button type="button" class="btn" data-act="viewPhoto">Ver</button><button type="button" class="btn" data-act="pickPhoto" data-v="gal">Cambiar</button><button type="button" class="btn danger" data-act="rmPhoto">Quitar</button></div></div>`;
+  else body = `<div class="actions"><button type="button" class="btn grow" data-act="pickPhoto" data-v="cam">${ic('camera')} Tomar foto</button><button type="button" class="btn grow" data-act="pickPhoto" data-v="gal">${ic('image')} Galería</button></div>`;
+  return `<div class="field"><span>Foto de boleta o factura (opcional)</span>${body}</div>`;
+}
+function pickPhoto(kind) { const el = $(kind === 'cam' ? '#photoCam' : '#photoGal'); if (el) { el.value = ''; el.click(); } }
+async function onPhotoFile(file) {
+  if (!file || !SH || SH.type !== 'gasto') return;
+  const s = SH;
+  try {
+    const blob = await compressImage(file);
+    if (SH !== s) return;
+    captureTx(); dropPhotoUrl(s); s.ph = { blob, url: URL.createObjectURL(blob), isNew: true }; renderTxSheet();
+  } catch (e) { toast('No se pudo leer la foto.'); }
+}
+function loadPhoto(s) {
+  photoGet(s.id).then(blob => {
+    if (SH !== s) return;
+    s.ph = blob ? { blob, url: URL.createObjectURL(blob), isNew: false } : null;
+    captureTx(); renderTxSheet();
+  }).catch(() => { if (SH !== s) return; s.ph = null; captureTx(); renderTxSheet(); toast('No se pudo cargar la foto.'); });
+}
+function openViewer(url) {
+  const v = $('#viewer');
+  v.innerHTML = `<button class="v-close" data-act="closeViewer" aria-label="Cerrar">${ic('close')}</button><img src="${url}" alt="Foto de la boleta" data-act="zoomPhoto">`;
+  v.hidden = false;
+}
+function closeViewer() { const v = $('#viewer'); if (v && !v.hidden) { v.hidden = true; v.innerHTML = ''; } }
 
 // ---------- Arranque ----------
 window.addEventListener('popstate', () => { if (HIST) { HIST = false; closeSheet(true); } });
