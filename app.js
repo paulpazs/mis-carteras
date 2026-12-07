@@ -244,9 +244,7 @@ function donut(list) {
   const arr = Object.entries(by).map(([id, v]) => ({ id, v })).sort((a, b) => b.v - a.v);
   const total = arr.reduce((s, x) => s + x.v, 0);
   if (!total) return `<p class="empty">Sin gastos en este mes.</p>`;
-  const top = arr.slice(0, 6);
-  const rest = arr.slice(6).reduce((s, x) => s + x.v, 0);
-  if (rest) top.push({ id: '_rest', v: rest });
+  const top = arr;
   const R = 46, C = 2 * Math.PI * R; let off = 0, segs = '';
   top.forEach(x => {
     const len = x.v / total * C, gap = top.length > 1 ? 1.6 : 0;
@@ -257,11 +255,20 @@ function donut(list) {
   const legend = top.map(x => {
     const col = x.id === '_rest' ? 'k8' : catColor(x.id);
     const inner = `<i style="--k:var(--${col})"></i><span>${x.id === '_rest' ? 'Otras categorías' : esc(catName(x.id))}</span><b>${fmt(x.v)} · ${Math.round(x.v / total * 100)}%</b>`;
-    return x.id === '_rest' ? `<div class="lg">${inner}</div>` : `<button class="lg" data-act="goCat" data-id="${x.id}" aria-label="Ver gastos de ${esc(catName(x.id))}">${inner}</button>`;
+    return `<button class="lg" data-act="goCat" data-id="${x.id}" aria-label="Ver movimientos de ${esc(catName(x.id))}">${inner}${ic('chevR', 'lg-go')}</button>`;
   }).join('');
   return `<div class="donut-wrap"><svg class="donut" viewBox="0 0 120 120" role="img" aria-label="Gastos por categoría">${segs}
     <text x="60" y="56" font-size="9.5" style="fill:var(--muted)">Gastos</text><text x="60" y="71" font-size="12.5" font-weight="700">${esc(fmt(total))}</text></svg>
     <div class="legend">${legend}</div></div>`;
+}
+
+function incomeCats(list) {
+  const by = {};
+  list.filter(t => t.type === 'ingreso').forEach(t => { by[t.category] = (by[t.category] || 0) + t.amount; });
+  const arr = Object.entries(by).sort((a, b) => b[1] - a[1]);
+  if (!arr.length) return '';
+  return `<div class="sec-h" style="margin-top:14px"><h2>Ingresos por categoría</h2></div><div class="legend">${arr.map(([id, v]) =>
+    `<button class="lg" data-act="goCat" data-id="${id}" aria-label="Ver movimientos de ${esc(catName(id))}"><i style="--k:var(--${catColor(id)})"></i><span>${esc(catName(id))}</span><b>${fmt(v)}</b>${ic('chevR', 'lg-go')}</button>`).join('')}</div>`;
 }
 
 function viewHome() {
@@ -274,7 +281,7 @@ function viewHome() {
   const payBox = payAlertHTML();
   const remind = backupDue() ? `<section class="card banner"><p class="note"><b>Haz un respaldo.</b> Tus datos viven solo en este teléfono y llevas más de 2 semanas sin respaldarlos.</p><div class="actions"><button class="btn primary grow" data-act="goAcc">Ir a respaldo</button></div></section>` : '';
   return payBox + remind + `<section class="card"><div class="sec-h"><h2>Mis carteras</h2><button class="link" data-act="goAcc">Administrar</button></div><div class="accs">${accs}</div></section>
-    <section class="card"><div class="sec-h"><h2>Gastos por categoría</h2></div>${donut(monthTxs())}<p class="hint" style="margin-top:8px">Toca una categoría para ver sus gastos.</p></section>
+    <section class="card"><div class="sec-h"><h2>Gastos por categoría</h2></div>${donut(monthTxs())}${incomeCats(monthTxs())}<p class="hint" style="margin-top:10px">Toca una categoría para ver todos sus movimientos.</p></section>
     <section><div class="sec-h"><h2>Últimos movimientos</h2><button class="link" data-act="goTx">Ver todos</button></div>
       ${last ? `<div class="list">${last}</div>` : `<div class="card"><p class="empty">Aún no hay movimientos. Toca el botón naranja para agregar el primero.</p></div>`}</section>`;
 }
@@ -313,11 +320,16 @@ function viewTx() {
     .map(([id, n]) => `<button class="chip ${S.fAcc === id ? 'on' : ''}" data-act="fAcc" data-v="${esc(id)}" aria-pressed="${S.fAcc === id}">${esc(n)}</button>`).join('');
   const types = [['all', 'Todo'], ['ingreso', 'Ingresos'], ['gasto', 'Gastos'], ['transferencia', 'Traspasos']]
     .map(([v, n]) => `<button class="${S.fType === v ? 'on' : ''}" data-act="fType" data-v="${v}" aria-pressed="${S.fType === v}">${n}</button>`).join('');
-  const og = (label, arr) => `<optgroup label="${label}">${arr.map(c => `<option value="${c.id}" ${S.fCat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`;
-  const catSel = `<select id="catSel" class="inp sm" aria-label="Categoría"><option value="all">Todas las categorías</option>${og('Gastos', CAT_OUT)}${og('Ingresos', CAT_IN)}${og('Otros', CAT_X)}</select>`;
+  const used = {};
+  S.txs.forEach(t => { used[t.category] = (used[t.category] || 0) + 1; });
+  const catIds = Object.keys(used).filter(id => CATMAP[id] && id !== 'transfer' && id !== 'ajuste').sort((x, y) => used[y] - used[x]);
+  if (S.fCat !== 'all' && !catIds.includes(S.fCat)) catIds.unshift(S.fCat);
+  const catChips = [['all', 'Todas']].concat(catIds.map(id => [id, catName(id)]))
+    .map(([id, n]) => `<button class="chip ${S.fCat === id ? 'on' : ''}" data-act="fCat" data-v="${esc(id)}" aria-pressed="${S.fCat === id}">${esc(n)}</button>`).join('');
   const r = txListHTML();
   return `<div class="filters"><label class="search">${ic('search')}<input id="qInput" type="search" placeholder="Buscar movimiento" value="${esc(S.q)}" autocomplete="off"></label>
-    <div class="chips" role="group" aria-label="Cartera">${chips}</div><div class="seg">${types}</div>${catSel}</div>
+    <span class="flabel">Carteras</span><div class="chips" role="group" aria-label="Cartera">${chips}</div>
+    <span class="flabel">Categorías</span><div class="chips" role="group" aria-label="Categoría">${catChips}</div><div class="seg">${types}</div></div>
     <div class="summary" id="txSum">${r.sum}</div><div id="txList">${r.body}</div>`;
 }
 
@@ -645,6 +657,7 @@ const ACTIONS = {
   goCat: el => { if ($('#sheetRoot').firstChild) closeSheet(); S.fCat = el.dataset.id; S.fAcc = 'all'; S.fType = 'all'; S.q = ''; S.allTime = false; goTab('tx'); },
   goTx: () => { S.fAcc = 'all'; S.fType = 'all'; S.fCat = 'all'; S.q = ''; goTab('tx'); },
   fAcc: el => { S.fAcc = el.dataset.v; render(); },
+  fCat: el => { S.fCat = el.dataset.v; render(); },
   fType: el => { S.fType = el.dataset.v; render(); },
   newAcc: () => openAccount(),
   editAcc: el => openAccount(el.dataset.id),
